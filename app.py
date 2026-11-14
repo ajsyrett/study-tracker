@@ -297,8 +297,6 @@ class Application(tk.Tk):
     def __init__(self):
         super().__init__()
 
-        self.first_run = True
-
         configure_appearance(self)
         self.calendars = {}
         self.widgets = {}
@@ -469,26 +467,17 @@ class Application(tk.Tk):
             self.task_manager,
             text="Manage Data",
         )
-        self.first_run = False
 
     def refresh_data(self):
-        # Reload the database data into memory.
         self.load_data()
 
-        if self.data_lookup['sessions'].empty:
+        if self.data_lookup["sessions"].empty:
             return
 
-        # Recalculate weekly target progress.
         self.get_targets()
-
-        # During startup, the tabs may not exist yet.
-        if self.first_run:
-            return
-
-        # Update the weekly target panel.
+        self.goal_page.update_task_dropdowns()
+        self.targets.update_choices(preserve_selection=True)
         self.fill_target_panel()
-
-        # Update both tabs directly.
         self.visuals_tab.update_tabs()
         self.analytics_tab.update_tabs()
         self.timer.update_options()
@@ -570,31 +559,17 @@ class Application(tk.Tk):
         if self.data_lookup['sessions'].empty or self.data_lookup['weekly_targets'].empty:
             return
 
-        if not self.first_run:
-            rows = self.conn.execute("SELECT * FROM weekly_targets").fetchall()
-            weekly_targets = pd.DataFrame([dict(row) for row in rows])
-            query = """
-            SELECT *
-            FROM sessions
-            WHERE completed = 1
-            AND date >= date('now', 'localtime', 'weekday 0', '-6 days')
-            AND date < date('now', 'localtime', 'weekday 0', '+1 day');
-            """
-            rows = self.conn.execute(query).fetchall()
-            last_week_data = pd.DataFrame([dict(row) for row in rows])
-        else:
-            weekly_targets = self.data_lookup['weekly_targets']
-            sessions = self.data_lookup['sessions']
+        weekly_targets = self.data_lookup['weekly_targets']
+        sessions = self.data_lookup['sessions']
 
-            today = date.today()
-            monday = today - timedelta(days=today.weekday())
-            sunday = monday + timedelta(days=6)
+        today = date.today()
+        monday = today - timedelta(days=today.weekday())
+        sunday = monday + timedelta(days=6)
 
-            monday = monday.strftime("%Y-%m-%d")
-            sunday = sunday.strftime("%Y-%m-%d")
+        monday = monday.strftime("%Y-%m-%d")
+        sunday = sunday.strftime("%Y-%m-%d")
 
-            last_week_data = sessions.query('date >= @monday and date <= @sunday and completed == 1')
-
+        last_week_data = sessions.query('date >= @monday and date <= @sunday and completed == 1')
 
         sessions["common_id"] = sessions["project_id"].fillna(sessions["subject"])
         
@@ -1257,32 +1232,27 @@ class Targets(ttk.Frame):
                 f"Complete {amount} tasks for {name} this week."
             )
 
-    def update_choices(self):
+    def update_choices(self, preserve_selection=False):
         target_type = self.target_type.get()
+        current = self.target_choice.get()
 
-        choices = (
-            self.subjects
-            if target_type == "subject"
-            else self.projects
+        # Keep the lookup used by add_weekly_target() in sync with the dropdown.
+        self.project_lookup = dict(
+            zip(self.parent.projects_list, self.parent.project_ids)
         )
 
-        target_label = (
-            "Subject"
-            if target_type == "subject"
-            else "Project"
-        )
+        if target_type == "subject":
+            choices = self.parent.subjects
+            label = "Choose Subject"
+        else:
+            choices = self.parent.projects_list
+            label = "Choose Project"
 
-        self.target_choice.label.configure(
-            text=f"Choose {target_label}"
-        )
+        self.target_choice.label.configure(text=label)
+        self.target_choice.widget.configure(values=choices)
 
-        self.target_choice.widget.configure(
-            values=choices
-        )
-
-        self.target_choice.widget.set(
-            choices[0] if choices else ""
-        )
+        if not preserve_selection or current not in choices:
+            self.target_choice.widget.set(choices[0] if choices else "")
 
         self.update_preview()
 
@@ -2154,6 +2124,12 @@ class Schedule(ttk.Frame):
         self.task_name.widget.insert(0, task)
         self.task_name.widget.bind("<Return>", lambda event: self.submit_new_record())
 
+    def update_task_dropdowns(self):
+        self.subject.widget.configure(values=self.parent.subjects)
+
+        if self.project is not None:
+            self.project.widget.configure(values=self.parent.projects_list)
+
     def rebuild_task_info(self):
         # Preserve the entered values before destroying the widgets.
         subject = self.subject.get()
@@ -2182,6 +2158,7 @@ class Schedule(ttk.Frame):
     def create_daily_fields(self):
         self.day_choice = None
         self.calendar = None
+        self.weekdays = None
 
         self.include_start_date = tk.BooleanVar(value=False)
         self.include_end_date = tk.BooleanVar(value=False)
@@ -2303,8 +2280,6 @@ class Schedule(ttk.Frame):
                     if self.weekdays is not None
                     else None
                 )
-                print(self.weekdays.get())
-                print(day)
 
                 # Only read dates when their checkboxes are checked.
                 start_date = (
@@ -2649,6 +2624,8 @@ class Visuals(ttk.Frame):
             start = self.parent.start
             end = self.parent.end
 
+        self.df = self.parent.data_lookup['sessions']
+
         # self.parent.filter_dates(start, end)
         self.plot_study((start, end))
 
@@ -2720,6 +2697,8 @@ class Visuals(ttk.Frame):
         # Weekly after 8 weeks, up to but not including 6 months.
         elif end < start + pd.DateOffset(months=6):
             freq = 'weekly'
+            date_format = '%b %d'  # Nov 15
+            freq = 'weekly'
             sunday = pd.offsets.Week(weekday=6)
             plot_dates = pd.date_range(
                 sunday.rollforward(start),
@@ -2730,6 +2709,8 @@ class Visuals(ttk.Frame):
         # Monthly at 6 months or longer.
         else:
             freq = 'monthly'
+            date_format = '%b %Y'  # Nov 2026
+            freq = 'monthly'
             month_start = pd.offsets.MonthBegin()
             plot_dates = pd.date_range(
                 month_start.rollback(start),
@@ -2739,7 +2720,7 @@ class Visuals(ttk.Frame):
 
         subjects = [subject for subject, variable in self.subject_vars.items() if variable.get()]
 
-        print(subjects)
+        print(self.df)
 
         selected = self.df[self.df['subject'].isin(subjects)]
         project_choice = self.project_filter.widget.get()
