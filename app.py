@@ -2720,8 +2720,6 @@ class Visuals(ttk.Frame):
 
         subjects = [subject for subject, variable in self.subject_vars.items() if variable.get()]
 
-        print(self.df)
-
         selected = self.df[self.df['subject'].isin(subjects)]
         project_choice = self.project_filter.widget.get()
 
@@ -2789,6 +2787,10 @@ class Visuals(ttk.Frame):
             f"{'Daily' if freq == 'daily' else 'Weekly'} Study Time",
             loc="left", pad=16
         )
+
+        if freq == 'daily' and len(plot_dates) <= 7:
+            ax.set_xticks(plot_dates)
+
         ax.xaxis.set_major_formatter(mdates.DateFormatter(date_format))
 
         if plot_subjects:
