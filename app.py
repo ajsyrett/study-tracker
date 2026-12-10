@@ -2285,7 +2285,7 @@ class Schedule(ttk.Frame):
                 start_date = (
                     self.start_date.get()
                     if self.include_start_date.get()
-                    else None
+                    else datetime.today().date().isoformat()
                 )
 
                 end_date = (
